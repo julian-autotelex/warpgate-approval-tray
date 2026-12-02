@@ -1,0 +1,12 @@
+Warpgate Approval Tray
+Copyright 2026 matticus1985
+
+A free, unofficial companion app for Warpgate.
+This project is not affiliated with or endorsed by the Warpgate maintainers.
+
+The W icon outline is adapted from warp-tech/warpgate v0.30.6:
+warpgate-web/public/assets/favicon.svg
+https://github.com/warp-tech/warpgate
+Copyright Warpgate contributors. Licensed under Apache License 2.0.
+The icon background and centering were modified for Windows tray sizes.
+See assets/NOTICE.md and assets/LICENSE-Warpgate.
