@@ -51,7 +51,7 @@ internal sealed class TrayWindow : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open Warpgate / sign in", null, (_, _) => {
             ShowWindow();
-            if (sessionRecovery.IsRequired) OpenSignInWindow();
+            if (sessionRecovery.HasAuthenticatedSession && sessionRecovery.IsRequired) OpenSignInWindow();
         });
         menu.Items.Add("Check approvals now", null, async (_, _) => { dismissed.Clear(); await PollAsync(); });
         menu.Items.Add("Change Warpgate address", null, async (_, _) => await ChangeAddressAsync());
@@ -167,7 +167,13 @@ internal sealed class TrayWindow : Form
             var response = await ApiAsync("GET", "/@warpgate/api/auth/web-auth-requests");
             if (epoch != generation || IsDisposed) return;
             ObserveSessionStatus(response.Status);
-            if (sessionRecovery.State == SessionState.AuthenticationRequired) { status.Text = "Warpgate session expired. Use the tray menu to sign in again."; return; }
+            if (sessionRecovery.State == SessionState.AuthenticationRequired)
+            {
+                status.Text = sessionRecovery.HasAuthenticatedSession
+                    ? "Warpgate session expired. Use the tray menu to sign in again."
+                    : "Sign in to Warpgate in this window to monitor approvals.";
+                return;
+            }
             if (sessionRecovery.State == SessionState.SigningIn) { status.Text = "Signing in to Warpgate. Monitoring will resume automatically."; return; }
             if (sessionRecovery.State == SessionState.Unavailable) { status.Text = $"Not monitoring (HTTP {response.Status}). Check your connection."; return; }
             var requests = response.Body.Deserialize<List<Approval>>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
@@ -313,6 +319,7 @@ internal sealed class SessionRecovery
     private bool signInPrompted;
     internal SessionState State { get; private set; } = SessionState.Unavailable;
     internal bool IsRequired => State is SessionState.AuthenticationRequired or SessionState.SigningIn;
+    internal bool HasAuthenticatedSession { get; private set; }
 
     internal bool Observe(int status)
     {
@@ -321,10 +328,11 @@ internal sealed class SessionRecovery
             case SessionState.Monitoring:
                 State = SessionState.Monitoring;
                 signInPrompted = false;
+                HasAuthenticatedSession = true;
                 return false;
             case SessionState.AuthenticationRequired:
                 if (State != SessionState.SigningIn) State = SessionState.AuthenticationRequired;
-                if (signInPrompted) return false;
+                if (!HasAuthenticatedSession || signInPrompted) return false;
                 signInPrompted = true;
                 return true;
             default:
@@ -335,7 +343,7 @@ internal sealed class SessionRecovery
 
     internal void BeginSignIn() { State = SessionState.SigningIn; signInPrompted = true; }
     internal void SignInWindowClosed() { if (State == SessionState.SigningIn) State = SessionState.AuthenticationRequired; }
-    internal void Reset() { State = SessionState.Unavailable; signInPrompted = false; }
+    internal void Reset() { State = SessionState.Unavailable; signInPrompted = false; HasAuthenticatedSession = false; }
 }
 internal sealed class SignInWindow : Form
 {
