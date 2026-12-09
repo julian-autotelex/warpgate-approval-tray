@@ -301,14 +301,24 @@ internal sealed class TrayWindow : Form
     private void OpenSignInWindow()
     {
         if (!sessionRecovery.IsRequired) return;
-        if (signInWindow is not null) { signInWindow.Activate(); return; }
+        if (signInWindow is not null) { signInWindow.BringToFrontAndActivate(); return; }
         if (origin is null || environment is null)
         {
             status.Text = "Could not open sign-in. Reopen Warpgate and try again.";
             return;
         }
 
-        var window = new SignInWindow(origin, environment, message => status.Text = message);
+        var window = new SignInWindow(origin, environment, authenticatedWindow =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() =>
+            {
+                if (!ReferenceEquals(signInWindow, authenticatedWindow) || !sessionRecovery.SignInAuthenticated()) return;
+                status.Text = "Sign-in confirmed. Resuming approval monitoring.";
+                authenticatedWindow.Close();
+                _ = PollAsync();
+            });
+        }, message => status.Text = message);
         signInWindow = window;
         sessionRecovery.BeginSignIn();
         window.FormClosed += (_, _) =>
@@ -319,7 +329,7 @@ internal sealed class TrayWindow : Form
             if (wasSigningIn) status.Text = "Sign-in closed. Use the tray menu to try again.";
         };
         status.Text = "Signing in to Warpgate. Monitoring will resume automatically.";
-        try { window.Show(); window.Activate(); }
+        try { window.BringToFrontAndActivate(); }
         catch (Exception ex)
         {
             signInWindow = null;
@@ -369,6 +379,13 @@ internal sealed class SessionRecovery
     }
 
     internal void BeginSignIn() { State = SessionState.SigningIn; signInPrompted = true; }
+    internal bool SignInAuthenticated()
+    {
+        if (State != SessionState.SigningIn) return false;
+        Observe(200);
+        return true;
+    }
+
     internal void SignInWindowClosed() { if (State == SessionState.SigningIn) State = SessionState.AuthenticationRequired; }
     internal void Reset() { State = SessionState.Unavailable; signInPrompted = false; HasAuthenticatedSession = false; }
 }
@@ -376,24 +393,41 @@ internal sealed class SignInWindow : Form
 {
     private readonly WebView2 browser = new() { Dock = DockStyle.Fill };
     private readonly Label status = new() { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(12, 8, 12, 8), Text = "Sign in to Warpgate. Monitoring resumes after sign-in." };
+    private readonly System.Windows.Forms.Timer authenticationTimer = new() { Interval = 1000 };
     private readonly Uri signInUri;
     private readonly CoreWebView2Environment environment;
+    private readonly Action<SignInWindow> authenticated;
+    private bool authenticationConfirmed;
 
-    internal SignInWindow(Uri origin, CoreWebView2Environment environment, Action<string> reportPopupError)
+    internal SignInWindow(Uri origin, CoreWebView2Environment environment, Action<SignInWindow> authenticated, Action<string> reportPopupError)
     {
         this.environment = environment;
+        this.authenticated = authenticated;
         signInUri = new Uri(origin, "/@warpgate/");
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Icon = Branding.Icon;
         Text = "Sign in to Warpgate";
         StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
         Size = new Size(900, 740);
         MinimumSize = new Size(600, 450);
+        MinimizeBox = false;
+        MaximizeBox = false;
+        TopMost = true;
         Controls.Add(browser);
         Controls.Add(status);
         Shown += async (_, _) => await NavigateAsync(reportPopupError);
-        FormClosed += (_, _) => browser.Dispose();
+        authenticationTimer.Tick += async (_, _) => await CheckAuthenticationAsync();
+        FormClosed += (_, _) => { authenticationTimer.Stop(); authenticationTimer.Dispose(); browser.Dispose(); };
+    }
+
+    internal void BringToFrontAndActivate()
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Show();
+        BringToFront();
+        Activate();
     }
 
     private async Task NavigateAsync(Action<string> reportPopupError)
@@ -403,13 +437,51 @@ internal sealed class SignInWindow : Form
             await browser.EnsureCoreWebView2Async(environment);
             browser.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = false;
             AttachPopupHandler(browser.CoreWebView2, environment, this, reportPopupError);
+            browser.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
             browser.CoreWebView2.NavigationCompleted += (_, e) =>
             {
                 if (!e.IsSuccess) status.Text = $"Sign-in page could not be loaded ({e.WebErrorStatus}). Check your connection and retry.";
+                else _ = CheckAuthenticationAsync();
             };
             browser.CoreWebView2.Navigate(signInUri.ToString());
+            authenticationTimer.Start();
         }
         catch (Exception ex) { status.Text = "Could not load Warpgate sign-in: " + ex.Message; }
+    }
+
+    private async Task CheckAuthenticationAsync()
+    {
+        if (authenticationConfirmed || browser.CoreWebView2 is null || !IsSignInOrigin(browser.Source?.ToString())) return;
+        var expectedOrigin = JsonSerializer.Serialize(signInUri.GetLeftPart(UriPartial.Authority));
+        await browser.CoreWebView2.ExecuteScriptAsync($$"""
+        (() => {
+          if (location.origin !== {{expectedOrigin}} || window.__warpgateSignInCheckPending) return;
+          window.__warpgateSignInCheckPending = true;
+          fetch('/@warpgate/api/auth/web-auth-requests', {
+            credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+            headers: { 'Accept': 'application/json' }
+          }).then(async response => {
+            if (!response.ok) return;
+            const requests = await response.json();
+            if (Array.isArray(requests)) window.chrome.webview.postMessage('warpgate-session-authenticated');
+          }).catch(() => {}).finally(() => { window.__warpgateSignInCheckPending = false; });
+        })();
+        """);
+    }
+
+    private bool IsSignInOrigin(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var actual) &&
+        string.Equals(signInUri.Scheme, actual.Scheme, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(signInUri.Host, actual.Host, StringComparison.OrdinalIgnoreCase) &&
+        signInUri.Port == actual.Port;
+
+    private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (authenticationConfirmed || !IsSignInOrigin(e.Source) ||
+            e.WebMessageAsJson != "\"warpgate-session-authenticated\"") return;
+        authenticationConfirmed = true;
+        authenticationTimer.Stop();
+        authenticated(this);
     }
 
     internal static void AttachPopupHandler(CoreWebView2 core, CoreWebView2Environment environment, Form owner, Action<string> reportError)

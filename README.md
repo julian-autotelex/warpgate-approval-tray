@@ -75,7 +75,8 @@ OIDC sign-in redirects and popup windows use the shared WebView2 environment.
 If the approval API returns HTTP 401, the app opens a sign-in window using the
 same persistent WebView2 profile. Network/server errors do not trigger a sign-in
 prompt. Closing the sign-in window leaves monitoring paused; reopen it from the
-tray menu. Polling resumes when a subsequent authenticated request succeeds.
+tray menu. The sign-in window closes automatically once its authenticated
+approvals request succeeds, and monitoring resumes.
 The app does not implement native Windows broker or silent Warpgate-session
 renewal. An existing Entra sign-in in the shared WebView2 profile may reduce
 prompts, but this depends on tenant and Conditional Access policies.

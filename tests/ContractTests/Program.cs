@@ -42,6 +42,16 @@ Check(recovery.State == SessionState.Unavailable);
 Check(!recovery.HasAuthenticatedSession);
 Check(!recovery.Observe(401));
 Check(recovery.State == SessionState.AuthenticationRequired);
+recovery.BeginSignIn();
+Check(recovery.SignInAuthenticated());
+Check(recovery.State == SessionState.Monitoring);
+Check(recovery.HasAuthenticatedSession);
+Check(!recovery.SignInAuthenticated());
+using (var signInWindow = new SignInWindow(new Uri("https://example.com/"), null!, _ => { }, _ => { }))
+{
+    Check(signInWindow.TopMost);
+    Check(signInWindow.StartPosition == FormStartPosition.CenterScreen);
+}
 var mutexName = $@"Local\WarpgateApprovalTray.ContractTests.{Guid.NewGuid():N}";
 var firstInstance = SingleInstanceLock.TryAcquire(mutexName);
 Check(firstInstance is not null);
