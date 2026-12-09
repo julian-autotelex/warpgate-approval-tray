@@ -42,6 +42,13 @@ Check(recovery.State == SessionState.Unavailable);
 Check(!recovery.HasAuthenticatedSession);
 Check(!recovery.Observe(401));
 Check(recovery.State == SessionState.AuthenticationRequired);
+var mutexName = $@"Local\WarpgateApprovalTray.ContractTests.{Guid.NewGuid():N}";
+var firstInstance = SingleInstanceLock.TryAcquire(mutexName);
+Check(firstInstance is not null);
+Check(SingleInstanceLock.TryAcquire(mutexName) is null);
+firstInstance!.Dispose();
+using var secondInstance = SingleInstanceLock.TryAcquire(mutexName);
+Check(secondInstance is not null);
 if (args.Contains("--preview")) {
     Application.Run(new ApprovalDialog(item with { Identification_String = "AB12", Protocol = "PostgreSQL", Address = "192.0.2.10", WebApprovalCachingGraceSeconds = 300 }, (_, _) => Task.FromResult<string?>("Preview only. No request was submitted.")));
     return;

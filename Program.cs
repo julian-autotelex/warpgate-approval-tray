@@ -11,7 +11,34 @@ internal static class Program
     private static void Main()
     {
         ApplicationConfiguration.Initialize();
+        using var instanceLock = SingleInstanceLock.TryAcquire(@"Local\WarpgateApprovalTray");
+        if (instanceLock is null)
+        {
+            MessageBox.Show("Warpgate Approval Tray is already running.", "Warpgate Approval Tray");
+            return;
+        }
         Application.Run(new TrayWindow());
+    }
+}
+
+internal sealed class SingleInstanceLock : IDisposable
+{
+    private readonly Mutex mutex;
+
+    private SingleInstanceLock(Mutex mutex) => this.mutex = mutex;
+
+    internal static SingleInstanceLock? TryAcquire(string name)
+    {
+        var mutex = new Mutex(true, name, out var createdNew);
+        if (createdNew) return new SingleInstanceLock(mutex);
+        mutex.Dispose();
+        return null;
+    }
+
+    public void Dispose()
+    {
+        try { mutex.ReleaseMutex(); }
+        finally { mutex.Dispose(); }
     }
 }
 
