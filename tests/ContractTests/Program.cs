@@ -30,6 +30,9 @@ Check(!recovery.Observe(401));
 Check(!recovery.Observe(200));
 Check(recovery.State == SessionState.Monitoring);
 Check(recovery.Observe(401));
+recovery.Reset();
+Check(!recovery.IsRequired);
+Check(recovery.State == SessionState.Unavailable);
 if (args.Contains("--preview")) {
     Application.Run(new ApprovalDialog(item with { Identification_String = "AB12", Protocol = "PostgreSQL", Address = "192.0.2.10", WebApprovalCachingGraceSeconds = 300 }, (_, _) => Task.FromResult<string?>("Preview only. No request was submitted.")));
     return;
