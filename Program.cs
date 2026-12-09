@@ -262,7 +262,7 @@ internal sealed class TrayWindow : Form
 }
 
 internal sealed record ApiResult(int Status, JsonElement Body);
-internal enum SessionState { Monitoring, AuthenticationRequired, Unavailable }
+internal enum SessionState { Monitoring, AuthenticationRequired, SigningIn, Unavailable }
 internal static class SessionHealth
 {
     internal static SessionState Classify(int status) => status switch
@@ -271,6 +271,34 @@ internal static class SessionHealth
         401 => SessionState.AuthenticationRequired,
         _ => SessionState.Unavailable
     };
+}
+internal sealed class SessionRecovery
+{
+    private bool signInPrompted;
+    internal SessionState State { get; private set; } = SessionState.Unavailable;
+    internal bool IsRequired => State is SessionState.AuthenticationRequired or SessionState.SigningIn;
+
+    internal bool Observe(int status)
+    {
+        switch (SessionHealth.Classify(status))
+        {
+            case SessionState.Monitoring:
+                State = SessionState.Monitoring;
+                signInPrompted = false;
+                return false;
+            case SessionState.AuthenticationRequired:
+                if (State != SessionState.SigningIn) State = SessionState.AuthenticationRequired;
+                if (signInPrompted) return false;
+                signInPrompted = true;
+                return true;
+            default:
+                if (State != SessionState.SigningIn) State = SessionState.Unavailable;
+                return false;
+        }
+    }
+
+    internal void BeginSignIn() { State = SessionState.SigningIn; signInPrompted = true; }
+    internal void SignInWindowClosed() { if (State == SessionState.SigningIn) State = SessionState.AuthenticationRequired; }
 }
 internal sealed record Approval(string Id, string Protocol, string? Address, DateTimeOffset Started, string Identification_String, string? State = null,
     [property: System.Text.Json.Serialization.JsonPropertyName("web_approval_caching_grace_seconds")] long? WebApprovalCachingGraceSeconds = null)

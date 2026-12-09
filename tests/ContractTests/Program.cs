@@ -14,6 +14,22 @@ Check(SessionHealth.Classify(200) == SessionState.Monitoring);
 Check(SessionHealth.Classify(401) == SessionState.AuthenticationRequired);
 foreach (var status in new[] { 0, 403, 404, 500 })
     Check(SessionHealth.Classify(status) == SessionState.Unavailable);
+var recovery = new SessionRecovery();
+Check(recovery.Observe(401));
+Check(recovery.State == SessionState.AuthenticationRequired);
+Check(!recovery.Observe(401));
+recovery.BeginSignIn();
+Check(recovery.State == SessionState.SigningIn);
+Check(!recovery.Observe(401));
+recovery.SignInWindowClosed();
+Check(recovery.State == SessionState.AuthenticationRequired);
+Check(!recovery.Observe(401));
+Check(!recovery.Observe(500));
+Check(recovery.State == SessionState.Unavailable);
+Check(!recovery.Observe(401));
+Check(!recovery.Observe(200));
+Check(recovery.State == SessionState.Monitoring);
+Check(recovery.Observe(401));
 if (args.Contains("--preview")) {
     Application.Run(new ApprovalDialog(item with { Identification_String = "AB12", Protocol = "PostgreSQL", Address = "192.0.2.10", WebApprovalCachingGraceSeconds = 300 }, (_, _) => Task.FromResult<string?>("Preview only. No request was submitted.")));
     return;
