@@ -170,7 +170,9 @@ internal sealed class TrayWindow : Form
             var epoch = generation;
             var response = await ApiAsync("GET", "/@warpgate/api/auth/web-auth-requests");
             if (epoch != generation || IsDisposed) return;
-            if (response.Status != 200) { status.Text = $"Not monitoring (HTTP {response.Status}). Open Warpgate and sign in."; return; }
+            var sessionState = SessionHealth.Classify(response.Status);
+            if (sessionState == SessionState.AuthenticationRequired) { status.Text = "Warpgate session expired. Open Warpgate and sign in to resume monitoring."; return; }
+            if (sessionState == SessionState.Unavailable) { status.Text = $"Not monitoring (HTTP {response.Status}). Open Warpgate and check your connection."; return; }
             var requests = response.Body.Deserialize<List<Approval>>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             if (requests is null) throw new InvalidOperationException("Unexpected API response.");
             status.Text = $"Monitoring approvals · {requests.Count} pending · checked {DateTime.Now:t}";
@@ -260,6 +262,16 @@ internal sealed class TrayWindow : Form
 }
 
 internal sealed record ApiResult(int Status, JsonElement Body);
+internal enum SessionState { Monitoring, AuthenticationRequired, Unavailable }
+internal static class SessionHealth
+{
+    internal static SessionState Classify(int status) => status switch
+    {
+        200 => SessionState.Monitoring,
+        401 => SessionState.AuthenticationRequired,
+        _ => SessionState.Unavailable
+    };
+}
 internal sealed record Approval(string Id, string Protocol, string? Address, DateTimeOffset Started, string Identification_String, string? State = null,
     [property: System.Text.Json.Serialization.JsonPropertyName("web_approval_caching_grace_seconds")] long? WebApprovalCachingGraceSeconds = null)
 {

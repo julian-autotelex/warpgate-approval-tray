@@ -10,6 +10,10 @@ var item = JsonSerializer.Deserialize<Approval>("""{"id":"11111111-1111-1111-111
 Check(item.Identification_String == "alpha beta"); Check(item.Address == null); Check(item.Started.Year == 2026); Check(item.State == "WebUserApprovalNeeded");
 foreach (var value in new[] { "http://example.com", "https://user:pass@example.com", "https://example.com/path", "https://example.com/?q=x", "https://example.com/#fragment", "garbage" }) Check(!TrayWindow.TryOrigin(value, out _));
 Check(TrayWindow.TryOrigin("https://example.com:8443", out var origin) && origin!.Port == 8443);
+Check(SessionHealth.Classify(200) == SessionState.Monitoring);
+Check(SessionHealth.Classify(401) == SessionState.AuthenticationRequired);
+foreach (var status in new[] { 0, 403, 404, 500 })
+    Check(SessionHealth.Classify(status) == SessionState.Unavailable);
 if (args.Contains("--preview")) {
     Application.Run(new ApprovalDialog(item with { Identification_String = "AB12", Protocol = "PostgreSQL", Address = "192.0.2.10", WebApprovalCachingGraceSeconds = 300 }, (_, _) => Task.FromResult<string?>("Preview only. No request was submitted.")));
     return;
